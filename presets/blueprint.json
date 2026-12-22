@@ -1,0 +1,15 @@
+{
+  "version": 3,
+  "name": "blueprint",
+  "colors": {
+    "paper": "#f0f4f8",
+    "ink": "#1b2a3a",
+    "ink_soft": "#566b80",
+    "grid": "#e0e7ef",
+    "accent": "#2c5aa0",
+    "rule": "#f5d547"
+  },
+  "canvas": { "width": 1200, "height": 1200, "grid_step": 34, "pattern": "grid", "dot_step": 26 },
+  "type": { "display_size": 96, "body_size": 34, "kicker_size": 19, "tag_size": 18, "line_gap": 56 },
+  "layout": { "margin": 84, "panel_cell": 150, "panel_radius": 26, "card_radius": 20, "tilt": 8, "border": "#d3dde8" }
+}

@@ -1,0 +1,15 @@
+{
+  "version": 3,
+  "name": "sketch-dot",
+  "colors": {
+    "paper": "#f7f4ed",
+    "ink": "#1f2429",
+    "ink_soft": "#5c5a54",
+    "grid": "#ded9cc",
+    "accent": "#1f2429",
+    "rule": "#f5d547"
+  },
+  "canvas": { "width": 1200, "height": 1200, "grid_step": 34, "pattern": "dots", "dot_step": 26 },
+  "type": { "display_size": 96, "body_size": 34, "kicker_size": 19, "tag_size": 18, "line_gap": 56 },
+  "layout": { "margin": 84, "panel_cell": 150, "panel_radius": 26, "card_radius": 20, "tilt": 8, "border": "#d8d3c6" }
+}

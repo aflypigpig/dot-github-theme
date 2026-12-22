@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="138" viewBox="0 0 1200 138" role="img" aria-label="05 四套基底预设与暗色模式">
+  <defs><pattern id="g" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M34 0H0V34" fill="none" stroke="#edeae2" stroke-opacity=".05"/></pattern></defs>
+  <rect width="1200" height="138" rx="20" fill="#16181a"/><rect width="1200" height="138" rx="20" fill="url(#g)"/>
+  <text x="54" y="34" fill="#5b9494" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="16" font-weight="700" letter-spacing="2.7">THEMES</text>
+  <rect x="54" y="49" width="50" height="5" rx="3" fill="#e8a84d"/>
+  <text x="54" y="105" fill="#edeae2" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="42" font-weight="700">四套基底预设与暗色模式</text>
+  <g transform="translate(940 29)">
+    <rect x="0" y="0" width="38" height="38" rx="11" fill="#5b9494"/>
+    <rect x="46" y="0" width="38" height="38" rx="11" fill="#5b9494" fill-opacity=".42"/>
+    <rect x="0" y="46" width="38" height="38" rx="11" fill="#e8a84d"/>
+    <rect x="46" y="46" width="38" height="38" rx="11" fill="#edeae2"/>
+  </g>
+  <text x="1146" y="105" text-anchor="end" fill="#edeae2" fill-opacity=".14" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif" font-size="72" font-weight="800">05</text>
+</svg>

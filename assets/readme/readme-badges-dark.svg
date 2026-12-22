@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="371" height="32" viewBox="0 0 371 32" role="img" aria-label="License:MIT · Python:3.10+ · Style:Paper">
+  <rect x="0" y="0.5" width="114" height="31" rx="15.5" fill="#16181a" stroke="#edeae2" stroke-opacity=".14"/>
+  <circle cx="15" cy="16" r="3" fill="#5b9494"/>
+  <text x="25" y="20.32" fill="#a8adb5" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="12">License</text>
+  <text x="79.0" y="20.32" fill="#5b9494" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="12" font-weight="700">MIT</text>
+  <rect x="124" y="0.5" width="122" height="31" rx="15.5" fill="#16181a" stroke="#edeae2" stroke-opacity=".14"/>
+  <circle cx="139" cy="16" r="3" fill="#e8a84d"/>
+  <text x="149" y="20.32" fill="#a8adb5" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="12">Python</text>
+  <text x="196.3" y="20.32" fill="#5b9494" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="12" font-weight="700">3.10+</text>
+  <rect x="256" y="0.5" width="115" height="31" rx="15.5" fill="#16181a" stroke="#edeae2" stroke-opacity=".14"/>
+  <circle cx="271" cy="16" r="3" fill="#5b9494"/>
+  <text x="281" y="20.32" fill="#a8adb5" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="12">Style</text>
+  <text x="321.6" y="20.32" fill="#5b9494" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Noto Sans CJK SC',sans-serif" font-size="12" font-weight="700">Paper</text>
+</svg>

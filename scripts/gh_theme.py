@@ -58,18 +58,20 @@ def rgb_hex(color: tuple[int, int, int]) -> str:
     return "#%02x%02x%02x" % color
 
 
+PATTERNS = ("grid", "dots", "none")
+
 DEFAULT_THEME = {
     "version": 2,
     "name": "paper-teal",
     "colors": {
         "paper": "#f4f2ec",     # 暖米纸底
-        "ink": "#1f2429",       # 深炭黑（DOT 实心炭黑圆头）
+        "ink": "#1f2429",       # 深炭黑
         "ink_soft": "#565e66",  # 中性炭灰
-        "grid": "#e9e6df",      # 34px 不透明网格线
+        "grid": "#e9e6df",      # 不透明网格 / 点阵色
         "accent": "#176b70",    # 按品类更换的主强调色
-        "rule": "#f5d547",      # 明黄荧光笔色（超级符号）
+        "rule": "#f5d547",      # 暖高亮色
     },
-    "canvas": {"width": 1200, "height": 1200, "grid_step": 34},
+    "canvas": {"width": 1200, "height": 1200, "grid_step": 34, "pattern": "grid", "dot_step": 26},
     "type": {
         "display_size": 96,
         "body_size": 34,
@@ -128,6 +130,69 @@ class Theme:
 
 def border_color(theme: Theme) -> tuple[int, int, int]:
     return parse_color(str(theme.layout.get("border", "#dcd7cd")))
+
+
+def pattern_kind(theme: Theme) -> str:
+    kind = str(theme.canvas.get("pattern", "grid")).lower()
+    if kind not in PATTERNS:
+        raise ValueError(f"未知底纹 canvas.pattern: {kind!r}（可选 {' / '.join(PATTERNS)}）")
+    return kind
+
+
+def luminance(color: tuple[int, int, int]) -> float:
+    return (0.299 * color[0] + 0.587 * color[1] + 0.114 * color[2]) / 255
+
+
+def is_dark(theme: Theme) -> bool:
+    return luminance(theme.color("paper")) < 0.45
+
+
+def _mix(a: tuple[int, int, int], b: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    return tuple(int(round(x + (y - x) * t)) for x, y in zip(a, b))  # type: ignore[return-value]
+
+
+DARK_BASE = {
+    "paper": "#16181a",
+    "grid": "#23272c",
+    "ink": "#edeae2",
+    "ink_soft": "#a8adb5",
+}
+
+
+def dark_theme(theme: Theme) -> Theme:
+    """从亮色主题派生暗色版：柔炭黑纸底 + 暖米白主字 + 提亮后的 accent。"""
+    data = json.loads(json.dumps(theme.raw))
+    data["name"] = f"{theme.name}-dark"
+    colors = dict(data.get("colors") or {})
+    colors.update(DARK_BASE)
+    warm_white = parse_color(DARK_BASE["ink"])
+    colors["accent"] = rgb_hex(_mix(theme.color("accent"), warm_white, 0.32))
+    colors["rule"] = rgb_hex(_mix(theme.color("rule"), warm_white, 0.10))
+    data["colors"] = colors
+    layout = dict(data.get("layout") or {})
+    layout["border"] = "#2c3036"
+    data["layout"] = layout
+    return Theme.from_dict(data)
+
+
+def shadow_rgb(theme: Theme) -> tuple[int, int, int]:
+    return (0, 0, 0) if is_dark(theme) else (60, 50, 40)
+
+
+def picture_snippet(light: str, dark: str, alt: str = "", width: str = "100%") -> str:
+    return (
+        "<picture>\n"
+        f'  <source media="(prefers-color-scheme: dark)" srcset="{dark}">\n'
+        f'  <source media="(prefers-color-scheme: light)" srcset="{light}">\n'
+        f'  <img src="{light}" width="{width}" alt="{_xml_escape(alt)}">\n'
+        "</picture>"
+    )
+
+
+def _dual_paths(out: Path) -> tuple[Path, Path]:
+    suffix = out.suffix or ".png"
+    stem = out.stem
+    return out.with_name(f"{stem}-light{suffix}"), out.with_name(f"{stem}-dark{suffix}")
 
 
 # --------------------------------------------------------------------------- #
@@ -274,16 +339,23 @@ class FontBook:
 # 画布元素
 # --------------------------------------------------------------------------- #
 def paper(theme: Theme, size: tuple[int, int] | None = None) -> Image.Image:
-    """纸感底色 + 极淡网格。网格线必须是不透明的浅色，不能用 alpha。"""
+    """纸感底色 + 可配置底纹（grid / dots / none）。底纹必须是不透明的浅色，不能用 alpha。"""
     w, h = size or (theme.canvas["width"], theme.canvas["height"])
     img = Image.new("RGB", (w, h), theme.color("paper"))
     d = ImageDraw.Draw(img)
-    step = int(theme.canvas.get("grid_step", 34))
+    kind = pattern_kind(theme)
     grid = theme.color("grid")
-    for x in range(0, w, step):
-        d.line([(x, 0), (x, h)], fill=grid, width=1)
-    for y in range(0, h, step):
-        d.line([(0, y), (w, y)], fill=grid, width=1)
+    if kind == "grid":
+        step = int(theme.canvas.get("grid_step", 34))
+        for x in range(0, w, step):
+            d.line([(x, 0), (x, h)], fill=grid, width=1)
+        for y in range(0, h, step):
+            d.line([(0, y), (w, y)], fill=grid, width=1)
+    elif kind == "dots":
+        step = int(theme.canvas.get("dot_step", 26))
+        for x in range(step // 2, w, step):
+            for y in range(step // 2, h, step):
+                d.ellipse((x - 1, y - 1, x + 1, y + 1), fill=grid)
     return img.convert("RGBA")
 
 
@@ -318,17 +390,25 @@ def soft_shadow(
     blur: int = 26,
     alpha: int = 40,
     radius: int = 24,
+    rgb: tuple[int, int, int] = (60, 50, 40),
 ) -> None:
     """在 box 下方铺一层模糊阴影，让面板/设备/卡片浮起来。"""
     x0, y0, x1, y1 = box
     layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
     ImageDraw.Draw(layer).rounded_rectangle(
-        (x0, y0 + 10, x1, y1 + 10), radius=radius, fill=(60, 50, 40, alpha)
+        (x0, y0 + 10, x1, y1 + 10), radius=radius, fill=rgb + (alpha,)
     )
     canvas.alpha_composite(layer.filter(ImageFilter.GaussianBlur(blur)))
 
 
-def _shadow_under(canvas: Image.Image, im: Image.Image, pos: tuple[int, int], blur: int = 28, alpha: int = 46) -> None:
+def _shadow_under(
+    canvas: Image.Image,
+    im: Image.Image,
+    pos: tuple[int, int],
+    blur: int = 28,
+    alpha: int = 46,
+    rgb: tuple[int, int, int] = (60, 50, 40),
+) -> None:
     """按图像实际内容边界（裁掉透明留白）在 canvas 上铺阴影。"""
     bbox = im.getbbox()
     if not bbox:
@@ -340,6 +420,7 @@ def _shadow_under(canvas: Image.Image, im: Image.Image, pos: tuple[int, int], bl
         blur=blur,
         alpha=alpha,
         radius=20,
+        rgb=rgb,
     )
 
 
@@ -371,13 +452,14 @@ def window_card(
     radius: int = 20,
     border: tuple[int, int, int] | None = None,
     header_h: int = 38,
+    dark: bool = False,
 ) -> Image.Image:
     """轻量 macOS 窗口顶栏框：三点灯 + 细分割线 + 顶部圆角，适合桌面软件截图。"""
     content = content.convert("RGBA")
     cw, ch = content.size
     w, h = cw, ch + header_h
     card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    header_bg = (236, 232, 224, 255)
+    header_bg = (38, 42, 47, 255) if dark else (236, 232, 224, 255)
     border_rgb = border or (220, 215, 205)
 
     header = Image.new("RGBA", (w, h), header_bg)
@@ -542,10 +624,11 @@ def terminal_card(
     h = header_h + pad_y * 2 + line_h * len(commands)
     w = width
 
-    ink = theme.color("ink")
+    dark = is_dark(theme)
+    surface = theme.color("ink") if not dark else (15, 17, 19)
+    fg = theme.color("paper") if not dark else theme.color("ink")
     rule = theme.color("rule")
-    paper_rgb = theme.color("paper")
-    header_bg = tuple(min(255, c + 16) for c in ink) + (255,)
+    header_bg = tuple(min(255, c + 16) for c in surface) + (255,)
 
     card = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     base = Image.new("RGBA", (w, h), header_bg)
@@ -553,16 +636,16 @@ def terminal_card(
 
     body_mask = Image.new("L", (w, h - header_h), 0)
     ImageDraw.Draw(body_mask).rounded_rectangle((0, -20, w - 1, h - header_h - 1), radius=20, fill=255)
-    card.paste(Image.new("RGBA", (w, h - header_h), ink + (255,)), (0, header_h), body_mask)
+    card.paste(Image.new("RGBA", (w, h - header_h), surface + (255,)), (0, header_h), body_mask)
 
     d = ImageDraw.Draw(card)
-    d.line([(1, header_h), (w - 2, header_h)], fill=tuple(min(255, c + 26) for c in ink) + (255,), width=1)
+    d.line([(1, header_h), (w - 2, header_h)], fill=tuple(min(255, c + 26) for c in surface) + (255,), width=1)
     for i, color in enumerate(((255, 95, 87), (254, 188, 46), (40, 200, 64))):
         cx = 22 + i * 20
         cy = header_h // 2
         d.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=color + (255,))
 
-    muted = tuple(int(p * 0.62 + k * 0.38) for p, k in zip(paper_rgb, ink))
+    muted = tuple(int(f * 0.62 + s * 0.38) for f, s in zip(fg, surface))
     for i, line in enumerate(commands):
         y = header_h + pad_y + i * line_h
         is_cmd = line.startswith("$")
@@ -573,9 +656,9 @@ def terminal_card(
             rest = line[1:]
             if rest.startswith(" "):
                 rest = rest[1:]
-            d.text((pad_x + 18, y), rest, font=fonts.code(font_size, rest), fill=paper_rgb)
+            d.text((pad_x + 18, y), rest, font=fonts.code(font_size, rest), fill=fg)
         else:
-            color = muted if line.strip().startswith(("#", "->")) else paper_rgb
+            color = muted if line.strip().startswith(("#", "->")) else fg
             d.text((pad_x + 18, y), line, font=fonts.code(font_size, line), fill=color)
     return card
 
@@ -593,11 +676,13 @@ def command_bar(
     d = ImageDraw.Draw(canvas)
     line_h = 40
     top = bottom - 24 - line_h * len(lines) - 16
-    ink = theme.color("ink")
+    dark = is_dark(theme)
+    surface = theme.color("ink") if not dark else (15, 17, 19)
+    fg = theme.color("paper") if not dark else theme.color("ink")
     rule = theme.color("rule")
-    d.rounded_rectangle((x, top, x + width, bottom), radius=18, fill=ink + (255,))
+    d.rounded_rectangle((x, top, x + width, bottom), radius=18, fill=surface + (255,))
     for i, line in enumerate(lines):
-        color = rule if i == 0 else theme.color("paper")
+        color = rule if i == 0 else fg
         d.text((x + 28, top + 22 + i * line_h), line, font=fonts.code(23, line), fill=color)
 
 
@@ -681,13 +766,13 @@ def _draw_showcase_image(
     content = fit_image(src, max_w - (2 if frame == "window" else 0), max_h - header_h)
 
     if frame == "window":
-        card = window_card(content, radius=radius, border=border, header_h=header_h)
+        card = window_card(content, radius=radius, border=border, header_h=header_h, dark=is_dark(theme))
     else:
         card = image_card(content, radius=radius, border=border)
 
     x = (W - card.width) // 2
     y = top + max(0, (max_h - card.height) // 2)
-    _shadow_under(canvas, card, (x, y), blur=26, alpha=44)
+    _shadow_under(canvas, card, (x, y), blur=26, alpha=44, rgb=shadow_rgb(theme))
     canvas.alpha_composite(card, (x, y))
 
 
@@ -725,7 +810,7 @@ def _draw_cards(
             x = W - margin - rotated.width + 18
             y = top + (area_h - rotated.height) // 2 + 26
         y = max(top, min(y, bottom - rotated.height))
-        _shadow_under(canvas, rotated, (x, y), blur=30, alpha=48)
+        _shadow_under(canvas, rotated, (x, y), blur=30, alpha=48, rgb=shadow_rgb(theme))
         canvas.alpha_composite(rotated, (x, y))
 
 
@@ -744,7 +829,7 @@ def _draw_terminal(
     card = terminal_card(theme, fonts, commands, width=width, max_height=available)
     x = margin
     y = top + max(0, (available - card.height) // 2)
-    _shadow_under(canvas, card, (x, y), blur=30, alpha=52)
+    _shadow_under(canvas, card, (x, y), blur=30, alpha=52, rgb=shadow_rgb(theme))
     canvas.alpha_composite(card, (x, y))
 
 
@@ -801,7 +886,11 @@ def render_hero(
         right = tilt(tile_panel(tiles[half:], theme), -tilt_a + 1)
         top = H - max(left.height, right.height) - 60
         for panel, pos in ((left, (margin - 124, top)), (right, (W // 2 - 40, top + 50))):
-            soft_shadow(canvas, (pos[0] + 20, pos[1] + 20, pos[0] + panel.width - 20, pos[1] + panel.height - 20))
+            soft_shadow(
+                canvas,
+                (pos[0] + 20, pos[1] + 20, pos[0] + panel.width - 20, pos[1] + panel.height - 20),
+                rgb=shadow_rgb(theme),
+            )
             canvas.alpha_composite(panel, pos)
     elif resolved == "device":
         if not tiles:
@@ -813,6 +902,7 @@ def render_hero(
             (pos[0] + 30, pos[1] + 30, pos[0] + phone.width - 30, pos[1] + phone.height - 30),
             blur=34,
             alpha=52,
+            rgb=shadow_rgb(theme),
         )
         canvas.alpha_composite(phone, pos)
     elif resolved in SHOWCASE_LAYOUTS:
@@ -834,8 +924,7 @@ def render_hero(
 
 
 SVG_TEMPLATE = """<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="138" viewBox="0 0 1200 138" role="img" aria-label="{aria}">
-  <defs><pattern id="g" width="{step}" height="{step}" patternUnits="userSpaceOnUse"><path d="M{step} 0H0V{step}" fill="none" stroke="{ink}" stroke-opacity=".05"/></pattern></defs>
-  <rect width="1200" height="138" rx="20" fill="{paper}"/><rect width="1200" height="138" rx="20" fill="url(#g)"/>
+{pattern_defs}  <rect width="1200" height="138" rx="20" fill="{paper}"/>{pattern_rect}
   <text x="54" y="34" fill="{accent}" font-family="{font}" font-size="16" font-weight="700" letter-spacing="2.7">{kicker}</text>
   <rect x="54" y="49" width="50" height="5" rx="3" fill="{rule}"/>
   <text x="54" y="105" fill="{ink}" font-family="{font}" font-size="{size}" font-weight="700">{title}</text>
@@ -863,6 +952,24 @@ def _xml_escape(text: str) -> str:
 def section_svg(theme: Theme, num: str, kicker: str, title: str, size: int = 42, show_swatch: bool = True) -> str:
     """一节标题条的 SVG。矢量，GitHub 上任意宽度都清晰；严禁塞位图或角色。"""
     ink_hex = rgb_hex(theme.color("ink"))
+    kind = pattern_kind(theme)
+    pattern_defs = ""
+    pattern_rect = ""
+    if kind == "grid":
+        step = int(theme.canvas.get("grid_step", 34))
+        pattern_defs = (
+            f'  <defs><pattern id="g" width="{step}" height="{step}" patternUnits="userSpaceOnUse">'
+            f'<path d="M{step} 0H0V{step}" fill="none" stroke="{ink_hex}" stroke-opacity=".05"/></pattern></defs>\n'
+        )
+        pattern_rect = '<rect width="1200" height="138" rx="20" fill="url(#g)"/>'
+    elif kind == "dots":
+        step = int(theme.canvas.get("dot_step", 26))
+        cx = step / 2
+        pattern_defs = (
+            f'  <defs><pattern id="g" width="{step}" height="{step}" patternUnits="userSpaceOnUse">'
+            f'<circle cx="{cx:g}" cy="{cx:g}" r="1.6" fill="{ink_hex}" fill-opacity=".10"/></pattern></defs>\n'
+        )
+        pattern_rect = '<rect width="1200" height="138" rx="20" fill="url(#g)"/>'
     swatch_markup = ""
     if show_swatch:
         swatch_markup = SVG_SWATCH.format(
@@ -872,7 +979,8 @@ def section_svg(theme: Theme, num: str, kicker: str, title: str, size: int = 42,
         )
     return SVG_TEMPLATE.format(
         aria=_xml_escape(f"{num} {title}"),
-        step=int(theme.canvas.get("grid_step", 34)),
+        pattern_defs=pattern_defs,
+        pattern_rect=pattern_rect,
         paper=rgb_hex(theme.color("paper")),
         ink=ink_hex,
         accent=rgb_hex(theme.color("accent")),
@@ -883,6 +991,106 @@ def section_svg(theme: Theme, num: str, kicker: str, title: str, size: int = 42,
         num=_xml_escape(num),
         size=size,
         swatch_markup=swatch_markup,
+    )
+
+
+def _svg_text_width(text: str, size: float, bold: bool = False) -> float:
+    w = 0.0
+    for ch in text:
+        if ord(ch) > 0x2E80:
+            w += size
+        else:
+            w += size * (0.62 if bold else 0.56)
+    return w
+
+
+def badges_svg(theme: Theme, items: list[str], height: int = 32, size: int = 12) -> str:
+    """纸感扁平信息徽章条 SVG（<2KB）：每项 ``Label:Value``，与主题色板统一。"""
+    if not items:
+        raise ValueError("badges 至少需要一条 --item（如 License:MIT）")
+    pad = 12
+    dot = 6
+    dot_gap = 7
+    sep_gap = 7
+    item_gap = 10
+    x = 0
+    parts = []
+    for idx, raw in enumerate(items):
+        label, sep, value = str(raw).partition(":")
+        label = label.strip()
+        value = value.strip()
+        if not label and not value:
+            raise ValueError(f"空的 --item: {raw!r}")
+        if not label:
+            label, value = value, ""
+        lw = _svg_text_width(label, size, bold=False)
+        vw = _svg_text_width(value, size, bold=True) if value else 0.0
+        w = pad * 2 + dot + dot_gap + lw + ((sep_gap + vw) if value else 0.0)
+        w = int(math.ceil(w))
+        parts.append((x, w, label, value, idx))
+        x += w + item_gap
+    total_w = max(1, x - item_gap)
+    body = []
+    for px, w, label, value, idx in parts:
+        dot_color = rgb_hex(theme.color("accent" if idx % 2 == 0 else "rule"))
+        body.append(
+            f'  <rect x="{px}" y="0.5" width="{w}" height="{height - 1}" rx="{(height - 1) / 2:g}" '
+            f'fill="{rgb_hex(theme.color("paper"))}" stroke="{rgb_hex(theme.color("ink"))}" stroke-opacity=".14"/>'
+        )
+        cx = px + pad + dot / 2
+        body.append(f'  <circle cx="{cx:g}" cy="{height / 2:g}" r="3" fill="{dot_color}"/>')
+        tx = px + pad + dot + dot_gap
+        body.append(
+            f'  <text x="{tx:g}" y="{height / 2 + size * 0.36:g}" fill="{rgb_hex(theme.color("ink_soft"))}" '
+            f'font-family="{SVG_FONT}" font-size="{size}">{_xml_escape(label)}</text>'
+        )
+        if value:
+            vx = tx + _svg_text_width(label, size, bold=False) + sep_gap
+            body.append(
+                f'  <text x="{vx:.1f}" y="{height / 2 + size * 0.36:g}" fill="{rgb_hex(theme.color("accent"))}" '
+                f'font-family="{SVG_FONT}" font-size="{size}" font-weight="700">{_xml_escape(value)}</text>'
+            )
+    aria = _xml_escape(" · ".join(str(i) for i in items))
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{total_w}" height="{height}" '
+        f'viewBox="0 0 {total_w} {height}" role="img" aria-label="{aria}">\n'
+        + "\n".join(body)
+        + "\n</svg>\n"
+    )
+
+
+def footer_svg(theme: Theme, text: str = "", height: int = 56) -> str:
+    """简约收尾分隔线 / 尾标 SVG（<1KB）：细线 + 主题色小点，可选居中文字。"""
+    ink = rgb_hex(theme.color("ink"))
+    soft = rgb_hex(theme.color("ink_soft"))
+    accent = rgb_hex(theme.color("accent"))
+    rule = rgb_hex(theme.color("rule"))
+    line = f'stroke="{ink}" stroke-opacity=".16" stroke-width="1.5" stroke-linecap="round"'
+    y = height / 2
+    if text:
+        parts = [
+            f'  <line x1="80" y1="{y:g}" x2="430" y2="{y:g}" {line}/>',
+            f'  <circle cx="448" cy="{y:g}" r="3.5" fill="{accent}"/>',
+            f'  <text x="600" y="{y + 5:g}" text-anchor="middle" fill="{soft}" font-family="{SVG_FONT}" '
+            f'font-size="14" letter-spacing="1.2">{_xml_escape(text)}</text>',
+            f'  <circle cx="752" cy="{y:g}" r="3" fill="{rule}"/>',
+            f'  <line x1="770" y1="{y:g}" x2="1120" y2="{y:g}" {line}/>',
+        ]
+        aria = _xml_escape(text)
+    else:
+        parts = [
+            f'  <line x1="80" y1="{y:g}" x2="530" y2="{y:g}" {line}/>',
+            f'  <circle cx="560" cy="{y:g}" r="3.5" fill="{accent}"/>',
+            f'  <circle cx="580" cy="{y:g}" r="2.5" fill="{rule}"/>',
+            f'  <circle cx="596" cy="{y:g}" r="2" fill="{ink}" fill-opacity=".35"/>',
+            f'  <line x1="626" y1="{y:g}" x2="1120" y2="{y:g}" {line}/>',
+        ]
+        aria = "footer divider"
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="{height}" '
+        f'viewBox="0 0 1200 {height}" role="img" aria-label="{aria}">\n'
+        + "\n".join(parts)
+        + "\n</svg>\n"
     )
 
 
@@ -996,6 +1204,21 @@ def _validate_inputs(layout: str, tiles: list[Path], images: list[Path], command
     return None
 
 
+def _save_hero_png(img: Image.Image, theme: Theme, out: Path) -> None:
+    finished = round_corners(
+        img,
+        radius=int(theme.layout.get("card_radius", 20)),
+        border=border_color(theme),
+    )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    finished.save(out, optimize=True)
+
+
+def _write_text(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+
+
 def cmd_hero(args) -> int:
     theme = Theme.load(Path(args.theme))
     fonts = FontBook()
@@ -1023,32 +1246,38 @@ def cmd_hero(args) -> int:
     if args.show_swatch and not swatch_keys:
         swatch_keys = ["accent", "rule", "ink", "rule"]
 
-    img = render_hero(
-        theme,
-        fonts,
-        kicker=args.kicker,
-        title=args.title,
-        subtitles=args.subtitle or [],
-        tag=args.tag or "",
-        tiles=tiles if layout in ("panels", "device") else [],
-        layout=layout,
-        title_size=args.title_size,
-        commands=commands,
-        swatch_keys=swatch_keys or None,
-        images=images,
-        frame=args.frame,
-        width=args.width,
-        height=args.height,
-        ratio=args.ratio,
-    )
-    finished = round_corners(
-        img,
-        radius=int(theme.layout.get("card_radius", 20)),
-        border=border_color(theme),
-    )
+    def render(t: Theme) -> Image.Image:
+        return render_hero(
+            t,
+            fonts,
+            kicker=args.kicker,
+            title=args.title,
+            subtitles=args.subtitle or [],
+            tag=args.tag or "",
+            tiles=tiles if layout in ("panels", "device") else [],
+            layout=layout,
+            title_size=args.title_size,
+            commands=commands,
+            swatch_keys=swatch_keys or None,
+            images=images,
+            frame=args.frame,
+            width=args.width,
+            height=args.height,
+            ratio=args.ratio,
+        )
+
     out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    finished.save(out, optimize=True)
+    if getattr(args, "dual", False):
+        light_out, dark_out = _dual_paths(out)
+        for t, path in ((theme, light_out), (dark_theme(theme), dark_out)):
+            img = render(t)
+            _save_hero_png(img, t, path)
+            print(f"{path}  {img.width}×{img.height}  {path.stat().st_size // 1024}KB")
+        print(picture_snippet(str(light_out), str(dark_out), alt=f"{args.title} hero"))
+        return 0
+
+    img = render(theme)
+    _save_hero_png(img, theme, out)
     print(f"{out}  {img.width}×{img.height}  {out.stat().st_size // 1024}KB")
     return 0
 
@@ -1056,11 +1285,53 @@ def cmd_hero(args) -> int:
 def cmd_section(args) -> int:
     theme = Theme.load(Path(args.theme))
     out = Path(args.out)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(
-        section_svg(theme, args.index, args.kicker, args.title, size=args.size, show_swatch=not args.no_swatch),
-        encoding="utf-8",
-    )
+
+    def build(t: Theme) -> str:
+        return section_svg(t, args.index, args.kicker, args.title, size=args.size, show_swatch=not args.no_swatch)
+
+    if getattr(args, "dual", False):
+        light_out, dark_out = _dual_paths(out)
+        for t, path in ((theme, light_out), (dark_theme(theme), dark_out)):
+            _write_text(path, build(t))
+            print(f"{path}  {path.stat().st_size}B")
+        print(picture_snippet(str(light_out), str(dark_out), alt=f"{args.index} {args.title}"))
+        return 0
+
+    _write_text(out, build(theme))
+    print(f"{out}  {out.stat().st_size}B")
+    return 0
+
+
+def cmd_badges(args) -> int:
+    theme = Theme.load(Path(args.theme))
+    items = list(args.item or [])
+    if not items:
+        print("badges 至少需要一条 --item（如 --item \"License:MIT\"）", file=sys.stderr)
+        return 2
+    out = Path(args.out)
+    if getattr(args, "dual", False):
+        light_out, dark_out = _dual_paths(out)
+        for t, path in ((theme, light_out), (dark_theme(theme), dark_out)):
+            _write_text(path, badges_svg(t, items, height=args.height))
+            print(f"{path}  {path.stat().st_size}B")
+        print(picture_snippet(str(light_out), str(dark_out), alt=" · ".join(items)))
+        return 0
+    _write_text(out, badges_svg(theme, items, height=args.height))
+    print(f"{out}  {out.stat().st_size}B")
+    return 0
+
+
+def cmd_footer(args) -> int:
+    theme = Theme.load(Path(args.theme))
+    out = Path(args.out)
+    if getattr(args, "dual", False):
+        light_out, dark_out = _dual_paths(out)
+        for t, path in ((theme, light_out), (dark_theme(theme), dark_out)):
+            _write_text(path, footer_svg(t, text=args.text or ""))
+            print(f"{path}  {path.stat().st_size}B")
+        print(picture_snippet(str(light_out), str(dark_out), alt=args.text or "footer divider"))
+        return 0
+    _write_text(out, footer_svg(theme, text=args.text or ""))
     print(f"{out}  {out.stat().st_size}B")
     return 0
 
@@ -1069,7 +1340,10 @@ def cmd_check(args) -> int:
     theme = Theme.load(Path(args.theme))
     print(f"主题 {theme.name}")
     print("颜色 " + "  ".join(f"{k}={rgb_hex(v)}" for k, v in theme.colors.items()))
-    print(f"画布 {theme.canvas['width']}×{theme.canvas['height']}  网格 {theme.canvas['grid_step']}px")
+    print(
+        f"画布 {theme.canvas['width']}×{theme.canvas['height']}  "
+        f"底纹 {pattern_kind(theme)}  网格 {theme.canvas['grid_step']}px"
+    )
     fonts = FontBook()
     print(f"display 字体 {fonts.display_path[0]} (index {fonts.display_path[1]})")
     print(f"body 字体    {fonts.body_path[0]} (index {fonts.body_path[1]})")
@@ -1078,7 +1352,7 @@ def cmd_check(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="gh_theme", description="生成 DOT 纸感网格风格的 README 封面与分节标题条")
+    p = argparse.ArgumentParser(prog="gh_theme", description="生成纸感简约插画风格的 README 封面、分节标题条与组件")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     h = sub.add_parser("hero", help="生成封面图 PNG")
@@ -1102,6 +1376,7 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--width", type=int, help="覆盖画布宽度")
     h.add_argument("--height", type=int, help="覆盖画布高度")
     h.add_argument("--ratio", choices=RATIOS, help="按比例定画幅（2:1 / 16:9 / 4:3 / 1:1）")
+    h.add_argument("--dual", action="store_true", help="同时输出 -light / -dark 两版并打印 GitHub <picture> 片段")
     h.add_argument("--out", required=True)
     h.add_argument("--demo", action="store_true", help="没有素材时生成占位图标/示意图")
     h.set_defaults(func=cmd_hero)
@@ -1113,8 +1388,24 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--title", required=True)
     s.add_argument("--size", type=int, default=42)
     s.add_argument("--no-swatch", action="store_true", help="不画右侧 2×2 色点")
+    s.add_argument("--dual", action="store_true", help="同时输出 -light / -dark 两版并打印 GitHub <picture> 片段")
     s.add_argument("--out", required=True)
     s.set_defaults(func=cmd_section)
+
+    b = sub.add_parser("badges", help="生成纸感扁平信息徽章条 SVG")
+    b.add_argument("--theme", default="presets/paper-teal.json")
+    b.add_argument("--item", action="append", help="徽章项，格式 Label:Value，可给多次")
+    b.add_argument("--height", type=int, default=32)
+    b.add_argument("--dual", action="store_true", help="同时输出 -light / -dark 两版并打印 GitHub <picture> 片段")
+    b.add_argument("--out", required=True)
+    b.set_defaults(func=cmd_badges)
+
+    f = sub.add_parser("footer", help="生成简约收尾分隔线 / 尾标 SVG")
+    f.add_argument("--theme", default="presets/paper-teal.json")
+    f.add_argument("--text", default="", help="可选居中尾标文字")
+    f.add_argument("--dual", action="store_true", help="同时输出 -light / -dark 两版并打印 GitHub <picture> 片段")
+    f.add_argument("--out", required=True)
+    f.set_defaults(func=cmd_footer)
 
     c = sub.add_parser("check", help="检查主题与字体是否可用")
     c.add_argument("--theme", default="presets/paper-teal.json")

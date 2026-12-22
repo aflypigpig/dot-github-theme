@@ -56,34 +56,64 @@ def test_theme_unknown_color_names_the_key() -> None:
     assert "accent" in str(exc.value)  # 列出可用键
 
 
-def test_default_theme_matches_dot_brand_tokens() -> None:
+def test_default_theme_matches_paper_tokens() -> None:
     colors = gt.DEFAULT_THEME["colors"]
     assert colors["paper"] == "#f4f2ec"
     assert colors["grid"] == "#e9e6df"
     assert colors["ink"] == "#1f2429"
     assert colors["ink_soft"] == "#565e66"
     assert colors["rule"] == "#f5d547"
-    # 无品牌出处的紫色必须移除
+    assert gt.DEFAULT_THEME["canvas"]["pattern"] == "grid"
     assert "extra" not in colors
-    assert "#7568d8" not in json.dumps(gt.DEFAULT_THEME).lower()
 
 
 def test_bundled_presets_load() -> None:
     presets = sorted((ROOT / "presets").glob("*.json"))
     names = {p.stem for p in presets}
-    assert {"paper-teal", "paper-amber", "paper-blue"} <= names
+    assert {
+        "paper-teal", "paper-amber", "paper-blue",
+        "editorial-paper", "sketch-dot", "mono-ink", "blueprint",
+    } <= names
     for path in presets:
         theme = gt.Theme.load(path)
         for key in ("paper", "ink", "ink_soft", "grid", "accent", "rule"):
             assert theme.color(key) is not None
         assert "extra" not in theme.colors
+        assert gt.pattern_kind(theme) in ("grid", "dots", "none")
+    for old in ("paper-teal", "paper-amber", "paper-blue"):
+        theme = gt.Theme.load(ROOT / "presets" / f"{old}.json")
         assert theme.color("paper") == gt.parse_color("#f4f2ec")
         assert theme.color("ink") == gt.parse_color("#1f2429")
         assert theme.color("rule") == gt.parse_color("#f5d547")
+        assert gt.pattern_kind(theme) == "grid"
     accents = {gt.Theme.load(p).color("accent") for p in presets}
     assert gt.parse_color("#176b70") in accents
     assert gt.parse_color("#b0582a") in accents
-    assert gt.parse_color("#2c5aa0") in accents  # paper-blue 新增
+    assert gt.parse_color("#2c5aa0") in accents
+
+
+def test_editorial_base_presets_match_spec() -> None:
+    editorial = gt.Theme.load(ROOT / "presets" / "editorial-paper.json")
+    assert editorial.color("paper") == gt.parse_color("#f4f2ec")
+    assert editorial.color("accent") == gt.parse_color("#176b70")
+    assert gt.pattern_kind(editorial) == "grid"
+
+    sketch = gt.Theme.load(ROOT / "presets" / "sketch-dot.json")
+    assert sketch.color("paper") == gt.parse_color("#f7f4ed")
+    assert sketch.color("ink") == gt.parse_color("#1f2429")
+    assert sketch.color("rule") == gt.parse_color("#f5d547")
+    assert gt.pattern_kind(sketch) == "dots"
+    assert sketch.canvas["dot_step"] == 26
+
+    mono = gt.Theme.load(ROOT / "presets" / "mono-ink.json")
+    assert mono.color("paper") == gt.parse_color("#f5f4f0")
+    assert mono.color("ink") == gt.parse_color("#1a1c1e")
+    assert gt.pattern_kind(mono) == "none"
+
+    blueprint = gt.Theme.load(ROOT / "presets" / "blueprint.json")
+    assert blueprint.color("paper") == gt.parse_color("#f0f4f8")
+    assert blueprint.color("accent") == gt.parse_color("#2c5aa0")
+    assert gt.pattern_kind(blueprint) == "grid"
 
 
 # --------------------------------------------------------------------------- #
@@ -584,3 +614,224 @@ def test_cli_check_prints_fonts(capsys) -> None:
     out = capsys.readouterr().out
     assert "paper-teal" in out
     assert "字体" in out
+
+
+# --------------------------------------------------------------------------- #
+# 底纹：grid / dots / none
+# --------------------------------------------------------------------------- #
+def test_paper_dots_pattern() -> None:
+    theme = gt.Theme.from_dict({
+        "canvas": {"pattern": "dots", "dot_step": 26},
+        "colors": {"paper": "#f7f4ed", "grid": "#ded9cc"},
+    })
+    img = gt.paper(theme, (120, 120))
+    # 26/2 = 13 处有点；相邻两点之间是纸色
+    assert img.getpixel((13, 13))[:3] == theme.color("grid")
+    assert img.getpixel((26, 13))[:3] == theme.color("paper")
+    assert img.getpixel((39, 13))[:3] == theme.color("grid")
+
+
+def test_paper_none_pattern_has_no_texture() -> None:
+    theme = gt.Theme.from_dict({"canvas": {"pattern": "none"}})
+    img = gt.paper(theme, (120, 120))
+    assert img.getpixel((34, 10))[:3] == theme.color("paper")
+    assert img.getpixel((60, 60))[:3] == theme.color("paper")
+
+
+def test_paper_unknown_pattern_raises() -> None:
+    theme = gt.Theme.from_dict({"canvas": {"pattern": "stripes"}})
+    with pytest.raises(ValueError):
+        gt.paper(theme, (40, 40))
+
+
+def test_section_svg_patterns() -> None:
+    grid = gt.Theme.from_dict({"canvas": {"pattern": "grid"}})
+    dots = gt.Theme.from_dict({"canvas": {"pattern": "dots", "dot_step": 26}})
+    none = gt.Theme.from_dict({"canvas": {"pattern": "none"}})
+    grid_svg = gt.section_svg(grid, "02", "K", "T")
+    dots_svg = gt.section_svg(dots, "02", "K", "T")
+    none_svg = gt.section_svg(none, "02", "K", "T")
+    assert 'stroke-opacity=".05"' in grid_svg
+    assert "<circle" in dots_svg and 'fill-opacity=".10"' in dots_svg
+    assert "<pattern" not in none_svg
+    assert len(none_svg) < len(grid_svg) < 1600
+    assert len(dots_svg) < 1600
+
+
+# --------------------------------------------------------------------------- #
+# 暗色派生与 --dual
+# --------------------------------------------------------------------------- #
+def test_dark_theme_derivation() -> None:
+    light = gt.Theme.load(ROOT / "presets" / "paper-teal.json")
+    dark = gt.dark_theme(light)
+    assert dark.color("paper") == gt.parse_color("#16181a")
+    assert dark.color("grid") == gt.parse_color("#23272c")
+    assert dark.color("ink") == gt.parse_color("#edeae2")
+    assert dark.color("ink_soft") == gt.parse_color("#a8adb5")
+    assert dark.color("accent") != light.color("accent")  # 提亮以保持可读性
+    assert gt.luminance(dark.color("accent")) > gt.luminance(light.color("accent"))
+    assert dark.layout["border"] == "#2c3036"
+    assert gt.is_dark(dark) and not gt.is_dark(light)
+    # 不污染原主题
+    assert light.color("paper") == gt.parse_color("#f4f2ec")
+
+
+def test_picture_snippet_contains_both_modes() -> None:
+    snippet = gt.picture_snippet("a/hero-light.png", "a/hero-dark.png", alt="demo")
+    assert "<picture>" in snippet and "</picture>" in snippet
+    assert 'media="(prefers-color-scheme: dark)"' in snippet
+    assert 'media="(prefers-color-scheme: light)"' in snippet
+    assert 'srcset="a/hero-dark.png"' in snippet
+    assert 'srcset="a/hero-light.png"' in snippet
+    assert 'src="a/hero-light.png"' in snippet
+    assert 'alt="demo"' in snippet
+
+
+def test_cli_hero_dual(tmp_path: Path, capsys) -> None:
+    out = tmp_path / "hero.png"
+    assert run([
+        "hero", "--theme", str(ROOT / "presets" / "editorial-paper.json"),
+        "--kicker", "K", "--title", "demo", "--layout", "text-only",
+        "--dual", "--out", str(out),
+    ]) == 0
+    light = tmp_path / "hero-light.png"
+    dark = tmp_path / "hero-dark.png"
+    assert light.is_file() and dark.is_file()
+    assert not out.exists()
+    with Image.open(light) as im:
+        rgba = im.convert("RGBA")
+        assert im.size == (1200, 480)
+        assert rgba.getpixel((600, 300))[:3] == gt.parse_color("#f4f2ec")
+    with Image.open(dark) as im:
+        rgba = im.convert("RGBA")
+        assert rgba.getpixel((600, 300))[:3] == gt.parse_color("#16181a")
+    stdout = capsys.readouterr().out
+    assert "prefers-color-scheme: dark" in stdout
+    assert "prefers-color-scheme: light" in stdout
+    assert "hero-dark.png" in stdout and "hero-light.png" in stdout
+
+
+def test_cli_section_dual(tmp_path: Path, capsys) -> None:
+    out = tmp_path / "sec.svg"
+    assert run([
+        "section", "--theme", str(ROOT / "presets" / "sketch-dot.json"),
+        "--index", "02", "--kicker", "K", "--title", "这是什么",
+        "--dual", "--out", str(out),
+    ]) == 0
+    light = tmp_path / "sec-light.svg"
+    dark = tmp_path / "sec-dark.svg"
+    assert light.is_file() and dark.is_file()
+    assert "#f7f4ed" in light.read_text(encoding="utf-8")
+    assert "#16181a" in dark.read_text(encoding="utf-8")
+    stdout = capsys.readouterr().out
+    assert "<picture>" in stdout and "sec-dark.svg" in stdout
+
+
+# --------------------------------------------------------------------------- #
+# badges / footer SVG 组件
+# --------------------------------------------------------------------------- #
+def test_badges_svg_is_lightweight_and_uses_theme() -> None:
+    theme = gt.Theme.load(ROOT / "presets" / "editorial-paper.json")
+    svg = gt.badges_svg(theme, ["License:MIT", "Python:3.10+", "Style:Paper"])
+    assert svg.startswith("<svg") and svg.rstrip().endswith("</svg>")
+    assert len(svg.encode("utf-8")) < 2048
+    assert "License" in svg and "MIT" in svg
+    assert "Python" in svg and "3.10+" in svg
+    assert "#176b70" in svg  # accent
+    assert "#f4f2ec" in svg  # paper
+
+
+def test_badges_svg_requires_items() -> None:
+    theme = gt.Theme.from_dict({})
+    with pytest.raises(ValueError):
+        gt.badges_svg(theme, [])
+
+
+def test_badges_svg_escapes_markup() -> None:
+    theme = gt.Theme.from_dict({})
+    svg = gt.badges_svg(theme, ["A & B:<x>"])
+    assert "A &amp; B" in svg and "&lt;x&gt;" in svg
+
+
+def test_cli_badges_dual(tmp_path: Path, capsys) -> None:
+    out = tmp_path / "badges.svg"
+    assert run([
+        "badges", "--theme", str(ROOT / "presets" / "blueprint.json"),
+        "--item", "License:MIT", "--item", "Style:Paper",
+        "--dual", "--out", str(out),
+    ]) == 0
+    light = tmp_path / "badges-light.svg"
+    dark = tmp_path / "badges-dark.svg"
+    assert light.is_file() and dark.is_file()
+    assert light.stat().st_size < 2048 and dark.stat().st_size < 2048
+    assert "#f0f4f8" in light.read_text(encoding="utf-8")
+    assert "#16181a" in dark.read_text(encoding="utf-8")
+    stdout = capsys.readouterr().out
+    assert "<picture>" in stdout and "badges-dark.svg" in stdout
+
+
+def test_cli_badges_without_items_errors(tmp_path: Path) -> None:
+    assert run(["badges", "--out", str(tmp_path / "b.svg")]) == 2
+
+
+def test_footer_svg_text_and_plain() -> None:
+    theme = gt.Theme.load(ROOT / "presets" / "editorial-paper.json")
+    with_text = gt.footer_svg(theme, "Crafted with paper & ink")
+    assert len(with_text.encode("utf-8")) < 1024
+    assert "Crafted with paper &amp; ink" in with_text
+    assert "#176b70" in with_text
+    plain = gt.footer_svg(theme, "")
+    assert len(plain.encode("utf-8")) < 1024
+    assert "<circle" in plain and "<text" not in plain
+    assert 'width="1200"' in plain
+
+
+def test_cli_footer_dual(tmp_path: Path, capsys) -> None:
+    out = tmp_path / "footer.svg"
+    assert run([
+        "footer", "--theme", str(ROOT / "presets" / "mono-ink.json"),
+        "--text", "Crafted with paper & ink",
+        "--dual", "--out", str(out),
+    ]) == 0
+    light = tmp_path / "footer-light.svg"
+    dark = tmp_path / "footer-dark.svg"
+    assert light.is_file() and dark.is_file()
+    assert light.stat().st_size < 1024 and dark.stat().st_size < 1024
+    assert "#1a1c1e" in light.read_text(encoding="utf-8")
+    assert "#edeae2" in dark.read_text(encoding="utf-8")
+    stdout = capsys.readouterr().out
+    assert "<picture>" in stdout and "footer-dark.svg" in stdout
+
+
+# --------------------------------------------------------------------------- #
+# 去个人化与文档
+# --------------------------------------------------------------------------- #
+def test_docs_are_depersonalized() -> None:
+    forbidden = [
+        "DOT有点意思", "发财", "黑莓", "熙熙", "三只猫", "黑圆头", "黄绿仅",
+        "DOT ·", "DOT 角色", "DOT 色板", "DOT 品牌",
+    ]
+    files = [
+        ROOT / "SKILL.md",
+        ROOT / "README.md",
+        ROOT / "references" / "design-spec.md",
+        ROOT / "references" / "illustration-guide.md",
+        ROOT / "examples" / "README.md",
+        ROOT / "examples" / "make_all.sh",
+    ]
+    for path in files:
+        assert path.is_file(), f"缺少文档: {path}"
+        text = path.read_text(encoding="utf-8")
+        for word in forbidden:
+            assert word not in text, f"{path.name} 仍含个人化表述: {word}"
+
+
+def test_illustration_guide_covers_contracts_and_prompts() -> None:
+    guide = (ROOT / "references" / "illustration-guide.md").read_text(encoding="utf-8")
+    for phrase in ("一图一隐喻", "线稿优先", "90/10", "透明底", "最多", "2 处"):
+        assert phrase in guide
+    for placeholder in ("{project_metaphor}", "{accent_hex}", "{paper_hex}"):
+        assert placeholder in guide
+    assert "Negative" in guide or "负面" in guide
+    skill = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+    assert "illustration-guide.md" in skill
